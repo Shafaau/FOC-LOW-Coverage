@@ -16,6 +16,28 @@
       },
       "required": ["lat", "lng"]
     },
+    "MobileSiteCell": {
+      "title": "MobileSiteCell",
+      "description": "Directional cell sector configured on a mobile site with cell type and azimuth bearing.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "cellType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "azimuth": {
+          "type": "number",
+          "description": "Antenna azimuth in degrees clockwise from True North (0-359)."
+        }
+      },
+      "required": ["id", "cellType", "azimuth"]
+    },
     "Zone": {
       "title": "Zone",
       "description": "Shared Fuvahmulah GIS mapped area, coverage zone, marker, or mobile site.",
@@ -54,6 +76,10 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 40
+        },
+        "cells": {
+          "type": "array",
+          "description": "Optional list of directional mobile site cells ({ id, cellType, azimuth })."
         },
         "color": {
           "type": "string",

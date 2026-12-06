@@ -21,6 +21,24 @@ export interface LatLngPoint {
   lng: number;
 }
 
+export interface MobileSiteCell {
+  id: string;
+  cellType: string;
+  azimuth: number; // 0 to 359 degrees clockwise from North
+}
+
+export const MOBILE_SITE_CELL_TYPES: readonly string[] = [
+  '2G & 3G',
+  '4G',
+  '2G 3G & 4G',
+  '5G',
+  '2G',
+  '3G',
+  '3G & 4G',
+  '4G & 5G',
+  '2G 3G 4G & 5G',
+];
+
 /**
  * Clean, Cloud Firestore-ready document representation for a GIS zone or marker.
  * Avoids nested arrays by serializing GeoJSON geometry into `geometryJson`
@@ -34,6 +52,7 @@ export interface GisZoneDocument {
   coverage?: string;
   femtoStatus?: string;
   coverageLog?: string;
+  cells?: MobileSiteCell[];
   color: string;
   notes: string;
   shapeType: ShapeType;
@@ -135,6 +154,7 @@ export interface GeoJsonFeatureCollection {
       coverage?: string;
       femtoStatus?: string;
       coverageLog?: string;
+      cells?: MobileSiteCell[];
       color: string;
       notes: string;
       shapeType: ShapeType;

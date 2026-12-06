@@ -55,6 +55,7 @@ type ZoneMetaPatch = Partial<
     | 'coverage'
     | 'femtoStatus'
     | 'coverageLog'
+    | 'cells'
     | 'shapeType'
     | 'color'
     | 'notes'
@@ -341,6 +342,7 @@ export default function App() {
         coverage: '',
         femtoStatus: '',
         coverageLog: '',
+        cells: [],
         color: defaultWard.color,
         notes: '',
         shapeType,
@@ -449,6 +451,7 @@ export default function App() {
       const isContinuousTextEdit =
         patch.label !== undefined ||
         patch.notes !== undefined ||
+        patch.cells !== undefined ||
         (patch.category !== undefined && patch.isCustomCategory === true) ||
         (patch.color !== undefined && patch.category === undefined);
 

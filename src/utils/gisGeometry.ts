@@ -8,6 +8,7 @@ import {
   GisZoneDocument,
   GisZoneFeature,
   LatLngPoint,
+  MobileSiteCell,
   ShapeType,
 } from '../types/gis';
 
@@ -155,6 +156,7 @@ export function fromFirestoreDocument(doc: GisZoneDocument): GisZoneFeature | nu
       coverage,
       femtoStatus,
       coverageLog,
+      cells: Array.isArray(doc.cells) ? doc.cells : [],
       geometry: parsed,
     };
   } catch {
@@ -178,6 +180,7 @@ export function zonesToGeoJSON(zones: GisZoneFeature[]): GeoJsonFeatureCollectio
         coverage: zone.coverage || '',
         femtoStatus: zone.femtoStatus || '',
         coverageLog: zone.coverageLog || '',
+        ...(zone.cells && zone.cells.length > 0 ? { cells: zone.cells } : {}),
         color: zone.color,
         notes: zone.notes,
         shapeType: zone.shapeType,
@@ -300,6 +303,26 @@ export function parseGeoJSONToZones(input: unknown): {
       importedCoverage = '';
     }
 
+    const importedCells: MobileSiteCell[] = Array.isArray(props.cells)
+      ? props.cells
+          .slice(0, 16)
+          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+          .map((c, idx) => ({
+            id:
+              typeof c.id === 'string' && c.id.trim()
+                ? c.id.trim().slice(0, 64)
+                : `cell_${idx + 1}`,
+            cellType:
+              typeof c.cellType === 'string' && c.cellType.trim()
+                ? c.cellType.trim().slice(0, 40)
+                : '4G',
+            azimuth:
+              typeof c.azimuth === 'number' && Number.isFinite(c.azimuth)
+                ? ((Math.round(c.azimuth * 10) / 10) % 360 + 360) % 360
+                : 0,
+          }))
+      : [];
+
     zones.push({
       id,
       label,
@@ -311,6 +334,7 @@ export function parseGeoJSONToZones(input: unknown): {
       coverage: importedCoverage,
       femtoStatus: importedFemtoStatus,
       coverageLog: importedCoverageLog,
+      cells: importedCells,
       color,
       notes: typeof props.notes === 'string' ? props.notes : '',
       shapeType,

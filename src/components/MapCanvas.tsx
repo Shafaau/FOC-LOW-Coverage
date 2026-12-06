@@ -8,9 +8,16 @@ import {
   FUVAHMULAH_DEFAULT_ZOOM,
   GeoJsonGeometry,
   GisZoneFeature,
+  MobileSiteCell,
   ShapeType,
 } from '../types/gis';
 import { normalizeTileUrl } from '../utils/gisGeometry';
+import {
+  formatAzimuthDisplay,
+  formatCellsSummary,
+  getCellTypeColor,
+  getShortCellLabel,
+} from '../utils/mobileCells';
 
 interface MapCanvasProps {
   zones: GisZoneFeature[];
@@ -61,29 +68,97 @@ function createPinIcon(color: string, isSelected: boolean): L.DivIcon {
   });
 }
 
-function createMobileSiteIcon(color: string, isSelected: boolean): L.DivIcon {
+function createMobileSiteIcon(
+  color: string,
+  isSelected: boolean,
+  cells: MobileSiteCell[] = []
+): L.DivIcon {
   const outerStroke = isSelected ? '#0F172A' : '#FFFFFF';
   const strokeWidth = isSelected ? 2.5 : 2;
-  const size = isSelected ? 36 : 30;
+  const badgeSize = isSelected ? 36 : 30;
+
+  if (!cells || cells.length === 0) {
+    return L.divIcon({
+      className: 'gis-custom-marker-icon',
+      iconSize: [badgeSize, badgeSize],
+      iconAnchor: [badgeSize / 2, badgeSize / 2],
+      tooltipAnchor: [0, -(badgeSize / 2 + 2)],
+      html: `<svg width="${badgeSize}" height="${badgeSize}" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;filter:drop-shadow(0 2px 5px rgba(15,23,42,0.48));">
+        <circle cx="16" cy="16" r="14" fill="${escapeHtml(color)}" stroke="${outerStroke}" stroke-width="${strokeWidth}"/>
+        <path d="M16 14V23M12.5 23H19.5M14.2 18.5H17.8" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="16" cy="12.5" r="2" fill="#FFFFFF"/>
+        <path d="M11.6 15.6A6 6 0 0 1 11.6 9.4M20.4 9.4A6 6 0 0 1 20.4 15.6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M9.2 17.8A9.2 9.2 0 0 1 9.2 7.2M22.8 7.2A9.2 9.2 0 0 1 22.8 17.8" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" opacity="0.85"/>
+      </svg>`,
+    });
+  }
+
+  const canvasSize = 188;
+  const cx = canvasSize / 2;
+  const cy = canvasSize / 2;
+  const halfBadge = badgeSize / 2;
+
+  const arrowsSvg = cells
+    .map((cell, idx) => {
+      const cellColor = getCellTypeColor(cell.cellType);
+      const az = ((cell.azimuth % 360) + 360) % 360;
+      const rad = (az * Math.PI) / 180;
+      const overlapCount = cells
+        .slice(0, idx)
+        .filter((prev) => {
+          const prevAz = ((prev.azimuth % 360) + 360) % 360;
+          const diff = Math.abs(prevAz - az);
+          return Math.min(diff, 360 - diff) < 16;
+        }).length;
+
+      const lateralOffset =
+        overlapCount === 0
+          ? 0
+          : (overlapCount % 2 === 1 ? 1 : -1) * Math.ceil(overlapCount / 2) * 7;
+      const shaftEndOffset = overlapCount * 10;
+      const tipY = cy - 60 - shaftEndOffset;
+      const shaftEndY = tipY + 11;
+      const labelRadius = 74 + overlapCount * 11;
+      const lx = cx + labelRadius * Math.sin(rad) + lateralOffset * Math.cos(rad);
+      const ly = cy - labelRadius * Math.cos(rad) + lateralOffset * Math.sin(rad);
+      const badgeText = `${getShortCellLabel(cell.cellType)} ${formatAzimuthDisplay(az)}`;
+      const pillW = Math.max(36, badgeText.length * 5.6 + 8);
+      const pillH = 14;
+
+      return `<g style="pointer-events:auto;cursor:pointer;">
+        <g transform="rotate(${az} ${cx} ${cy}) translate(${lateralOffset} 0)">
+          <line x1="${cx}" y1="${cy - 14}" x2="${cx}" y2="${shaftEndY}" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity="0.94"/>
+          <polygon points="${cx},${tipY - 2} ${cx - 6.5},${shaftEndY + 2} ${cx + 6.5},${shaftEndY + 2}" fill="#FFFFFF" opacity="0.95"/>
+          <line x1="${cx}" y1="${cy - 14}" x2="${cx}" y2="${shaftEndY}" stroke="${escapeHtml(cellColor)}" stroke-width="2.6" stroke-linecap="round"/>
+          <polygon points="${cx},${tipY} ${cx - 4.8},${shaftEndY + 1} ${cx + 4.8},${shaftEndY + 1}" fill="${escapeHtml(cellColor)}"/>
+        </g>
+        <rect x="${lx - pillW / 2}" y="${ly - pillH / 2}" width="${pillW}" height="${pillH}" rx="3.5" fill="rgba(255,255,255,0.96)" stroke="${escapeHtml(cellColor)}" stroke-width="1.2"/>
+        <text x="${lx}" y="${ly + 3.2}" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">${escapeHtml(badgeText)}</text>
+      </g>`;
+    })
+    .join('');
 
   return L.divIcon({
-    className: 'gis-custom-marker-icon',
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-    tooltipAnchor: [0, -(size / 2 + 2)],
-    html: `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;filter:drop-shadow(0 2px 5px rgba(15,23,42,0.48));">
-      <circle cx="16" cy="16" r="14" fill="${escapeHtml(color)}" stroke="${outerStroke}" stroke-width="${strokeWidth}"/>
-      <path d="M16 14V23M12.5 23H19.5M14.2 18.5H17.8" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/>
-      <circle cx="16" cy="12.5" r="2" fill="#FFFFFF"/>
-      <path d="M11.6 15.6A6 6 0 0 1 11.6 9.4M20.4 9.4A6 6 0 0 1 20.4 15.6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/>
-      <path d="M9.2 17.8A9.2 9.2 0 0 1 9.2 7.2M22.8 7.2A9.2 9.2 0 0 1 22.8 17.8" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" opacity="0.85"/>
+    className: 'gis-custom-marker-icon pointer-events-none',
+    iconSize: [canvasSize, canvasSize],
+    iconAnchor: [cx, cy],
+    tooltipAnchor: [0, -(halfBadge + 4)],
+    html: `<svg width="${canvasSize}" height="${canvasSize}" viewBox="0 0 ${canvasSize} ${canvasSize}" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;overflow:visible;pointer-events:none;filter:drop-shadow(0 1px 3px rgba(15,23,42,0.35));">
+      ${arrowsSvg}
+      <g transform="translate(${cx - halfBadge} ${cy - halfBadge}) scale(${badgeSize / 32})" style="pointer-events:auto;cursor:pointer;">
+        <circle cx="16" cy="16" r="14" fill="${escapeHtml(color)}" stroke="${outerStroke}" stroke-width="${strokeWidth}"/>
+        <path d="M16 14V23M12.5 23H19.5M14.2 18.5H17.8" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="16" cy="12.5" r="2" fill="#FFFFFF"/>
+        <path d="M11.6 15.6A6 6 0 0 1 11.6 9.4M20.4 9.4A6 6 0 0 1 20.4 15.6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M9.2 17.8A9.2 9.2 0 0 1 9.2 7.2M22.8 7.2A9.2 9.2 0 0 1 22.8 17.8" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" opacity="0.85"/>
+      </g>
     </svg>`,
   });
 }
 
 function getIconForPointZone(zone: GisZoneFeature, isSelected: boolean): L.DivIcon {
   return zone.shapeType === 'mobile_site'
-    ? createMobileSiteIcon(zone.color, isSelected)
+    ? createMobileSiteIcon(zone.color, isSelected, zone.cells)
     : createPinIcon(zone.color, isSelected);
 }
 
@@ -92,6 +167,9 @@ function formatZoneTooltip(zone: GisZoneFeature, fallback: string): string {
   const subParts = [zone.coverage, zone.femtoStatus, zone.coverageLog].filter(
     (v): v is string => Boolean(v && v.trim())
   );
+  if (zone.shapeType === 'mobile_site' && zone.cells && zone.cells.length > 0) {
+    subParts.push(formatCellsSummary(zone.cells));
+  }
   if (subParts.length === 0) return title;
   return `<div>${title}</div><div style="font-size:10px;font-weight:500;opacity:0.92;margin-top:1px;">${escapeHtml(subParts.join(' · '))}</div>`;
 }

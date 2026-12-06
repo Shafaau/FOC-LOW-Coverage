@@ -20,6 +20,7 @@ import {
   GeoJsonGeometry,
   GisZoneFeature,
   LatLngPoint,
+  MobileSiteCell,
   ShapeType,
 } from '../types/gis';
 import { sanitizeZoneId } from './gisGeometry';
@@ -40,6 +41,7 @@ interface FirestoreZoneDoc {
   coverage: string;
   femtoStatus: string;
   coverageLog: string;
+  cells?: MobileSiteCell[];
   color: string;
   notes: string;
   shapeType: ShapeType;
@@ -86,6 +88,35 @@ function sanitizeCategory(category: string): string {
 function sanitizeUpdatedByName(user: User): string {
   const name = (user.displayName || 'Field User').trim();
   return name.slice(0, 120);
+}
+
+function normalizeAzimuth(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Math.round(value * 10) / 10;
+  const wrapped = ((rounded % 360) + 360) % 360;
+  return wrapped;
+}
+
+function sanitizeCells(raw: unknown): MobileSiteCell[] {
+  if (!Array.isArray(raw)) return [];
+  const result: MobileSiteCell[] = [];
+  for (const item of raw) {
+    if (result.length >= 16) break;
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<MobileSiteCell>;
+    const cellType =
+      typeof obj.cellType === 'string' && obj.cellType.trim()
+        ? obj.cellType.trim().slice(0, 40)
+        : '4G';
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim().slice(0, 64)
+        : `cell_${result.length + 1}`;
+    const azimuth =
+      typeof obj.azimuth === 'number' ? normalizeAzimuth(obj.azimuth) : 0;
+    result.push({ id, cellType, azimuth });
+  }
+  return result;
 }
 
 function geometryToFirestoreFields(geometry: GeoJsonGeometry): {
@@ -224,6 +255,7 @@ function docToZoneFeature(
     coverage: typeof data.coverage === 'string' ? data.coverage : '',
     femtoStatus: typeof data.femtoStatus === 'string' ? data.femtoStatus : '',
     coverageLog: typeof data.coverageLog === 'string' ? data.coverageLog : '',
+    cells: sanitizeCells(data.cells),
     color: typeof data.color === 'string' ? data.color : '#0D9488',
     notes: typeof data.notes === 'string' ? data.notes : '',
     shapeType: data.shapeType || (geometry.type === 'Point' ? 'marker' : 'polygon'),
@@ -249,6 +281,8 @@ function buildCreateZonePayload(
   const safeId = sanitizeZoneId(zone.id);
   const geomFields = geometryToFirestoreFields(zone.geometry);
 
+  const safeCells = sanitizeCells(zone.cells);
+
   return {
     id: safeId,
     label: zone.label.slice(0, 120),
@@ -257,6 +291,7 @@ function buildCreateZonePayload(
     coverage: (zone.coverage || '').slice(0, 40),
     femtoStatus: (zone.femtoStatus || '').slice(0, 40),
     coverageLog: (zone.coverageLog || '').slice(0, 40),
+    ...(safeCells.length > 0 ? { cells: safeCells } : {}),
     color: sanitizeColor(zone.color),
     notes: (zone.notes || '').slice(0, 2000),
     shapeType: zone.shapeType,
@@ -365,6 +400,7 @@ export async function updateZoneMetadataInFirestore(
       | 'coverage'
       | 'femtoStatus'
       | 'coverageLog'
+      | 'cells'
       | 'shapeType'
       | 'color'
       | 'notes'
@@ -396,6 +432,9 @@ export async function updateZoneMetadataInFirestore(
   }
   if (patch.coverageLog !== undefined) {
     sanitizedPatch.coverageLog = patch.coverageLog.slice(0, 40);
+  }
+  if (patch.cells !== undefined) {
+    sanitizedPatch.cells = sanitizeCells(patch.cells);
   }
   if (patch.shapeType !== undefined) {
     sanitizedPatch.shapeType = patch.shapeType;
@@ -450,6 +489,7 @@ export async function syncZonesBatchToFirestore(
           coverage: (zone.coverage || '').slice(0, 40),
           femtoStatus: (zone.femtoStatus || '').slice(0, 40),
           coverageLog: (zone.coverageLog || '').slice(0, 40),
+          cells: sanitizeCells(zone.cells),
           color: sanitizeColor(zone.color),
           notes: (zone.notes || '').slice(0, 2000),
           shapeType: zone.shapeType,

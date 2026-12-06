@@ -20,6 +20,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.gis-custom-marker-icon.pointer-events-none {
+  pointer-events: none !important;
+}
+
 /* Leaflet map container and crisp cartographic canvas */
 .leaflet-container {
   font-family: var(--font-sans);

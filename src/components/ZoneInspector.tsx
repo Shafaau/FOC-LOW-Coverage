@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crosshair, Trash2, X } from 'lucide-react';
+import { Compass, Crosshair, Plus, Trash2, X } from 'lucide-react';
 import {
   COVERAGE_LOG_OPTIONS,
   COVERAGE_OPTIONS,
@@ -7,6 +7,8 @@ import {
   FEMTO_STATUS_OPTIONS,
   FUVAHMULAH_WARDS,
   GisZoneFeature,
+  MOBILE_SITE_CELL_TYPES,
+  MobileSiteCell,
 } from '../types/gis';
 import {
   formatAreaHectares,
@@ -14,6 +16,10 @@ import {
   getWardColor,
   isOfficialWard,
 } from '../utils/gisGeometry';
+import {
+  formatCompassDirection,
+  getCellTypeColor,
+} from '../utils/mobileCells';
 
 interface ZoneInspectorProps {
   zone: GisZoneFeature;
@@ -29,6 +35,7 @@ interface ZoneInspectorProps {
         | 'coverage'
         | 'femtoStatus'
         | 'coverageLog'
+        | 'cells'
         | 'shapeType'
         | 'color'
         | 'notes'
@@ -38,6 +45,71 @@ interface ZoneInspectorProps {
   onDeleteZone: (zoneId: string) => void;
   onFocusZone: (zoneId: string) => void;
   onClose: () => void;
+}
+
+function AzimuthNumberInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (nextAzimuth: number) => void;
+}) {
+  const [draft, setDraft] = useState(() => String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+    }
+  }, [value, focused]);
+
+  const commit = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const wrapped = ((Math.round(parsed * 10) / 10) % 360 + 360) % 360;
+    onChange(wrapped);
+    setDraft(String(wrapped));
+  };
+
+  return (
+    <input
+      type="number"
+      min={0}
+      max={359}
+      step={1}
+      value={draft}
+      aria-label="Cell azimuth degrees"
+      onFocus={(e) => {
+        setFocused(true);
+        e.target.select();
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw.trim() !== '') {
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed)) {
+            const wrapped = ((Math.round(parsed * 10) / 10) % 360 + 360) % 360;
+            onChange(wrapped);
+          }
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        commit(draft);
+      }}
+      placeholder="0"
+      className="w-20 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 font-mono-tabular focus:border-teal-600 focus:outline-none focus:ring-1 focus:ring-teal-600"
+    />
+  );
 }
 
 export function ZoneInspector({
@@ -144,6 +216,167 @@ export function ZoneInspector({
                 Mobile Site
               </button>
             </div>
+          </div>
+        )}
+
+        {zone.shapeType === 'mobile_site' && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Compass className="h-3.5 w-3.5 text-teal-600" />
+                <span className="text-xs font-semibold text-slate-900">
+                  Cells &amp; Azimuth Arrows
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const existingCells = zone.cells ?? [];
+                  if (existingCells.length >= 16) return;
+                  const lastAzimuth =
+                    existingCells.length > 0
+                      ? existingCells[existingCells.length - 1].azimuth
+                      : -120;
+                  const nextAzimuth = ((lastAzimuth + 120) % 360 + 360) % 360;
+                  const nextCell: MobileSiteCell = {
+                    id: `cell_${Date.now()}_${existingCells.length + 1}`,
+                    cellType: '4G',
+                    azimuth: nextAzimuth,
+                  };
+                  onUpdateZone(zone.id, {
+                    cells: [...existingCells, nextCell],
+                  });
+                }}
+                disabled={(zone.cells?.length ?? 0) >= 16}
+                className="inline-flex items-center gap-1 rounded-md bg-teal-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-teal-700 disabled:opacity-50 transition-colors"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Add Cell</span>
+              </button>
+            </div>
+
+            {(!zone.cells || zone.cells.length === 0) ? (
+              <p className="text-[11px] leading-relaxed text-slate-500">
+                Add a cell (2G, 3G, 4G, 5G) and enter an azimuth (0°–359°) to draw a directional arrow from this Mobile Site.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {zone.cells.map((cell, index) => {
+                  const cellColor = getCellTypeColor(cell.cellType);
+                  const compass = formatCompassDirection(cell.azimuth);
+                  return (
+                    <div
+                      key={cell.id}
+                      className="rounded-md border border-slate-200 bg-white p-2 shadow-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/10"
+                            style={{ backgroundColor: cellColor }}
+                          />
+                          <select
+                            value={cell.cellType}
+                            aria-label={`Cell ${index + 1} type`}
+                            onChange={(e) => {
+                              const next = (zone.cells ?? []).map((item) =>
+                                item.id === cell.id
+                                  ? { ...item, cellType: e.target.value }
+                                  : item
+                              );
+                              onUpdateZone(zone.id, { cells: next });
+                            }}
+                            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-1 focus:ring-teal-600"
+                          >
+                            {MOBILE_SITE_CELL_TYPES.map((typeOption) => (
+                              <option key={typeOption} value={typeOption}>
+                                {typeOption}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = (zone.cells ?? []).filter(
+                              (item) => item.id !== cell.id
+                            );
+                            onUpdateZone(zone.id, { cells: next });
+                          }}
+                          aria-label={`Remove cell ${index + 1}`}
+                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-slate-600">
+                            Azimuth
+                          </span>
+                          <AzimuthNumberInput
+                            value={cell.azimuth}
+                            onChange={(nextAzimuth) => {
+                              const next = (zone.cells ?? []).map((item) =>
+                                item.id === cell.id
+                                  ? { ...item, azimuth: nextAzimuth }
+                                  : item
+                              );
+                              onUpdateZone(zone.id, { cells: next });
+                            }}
+                          />
+                          <span className="text-xs font-medium text-slate-500">
+                            °
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-mono-tabular">
+                          <svg
+                            width="16"
+                            height="16"
+                            viewBox="0 0 16 16"
+                            className="shrink-0"
+                            aria-hidden="true"
+                          >
+                            <circle
+                              cx="8"
+                              cy="8"
+                              r="6.5"
+                              fill="#F8FAFC"
+                              stroke="#CBD5E1"
+                              strokeWidth="1"
+                            />
+                            <g transform={`rotate(${cell.azimuth} 8 8)`}>
+                              <line
+                                x1="8"
+                                y1="11"
+                                x2="8"
+                                y2="3.5"
+                                stroke={cellColor}
+                                strokeWidth="1.6"
+                                strokeLinecap="round"
+                              />
+                              <polygon
+                                points="8,2 5.6,5.6 10.4,5.6"
+                                fill={cellColor}
+                              />
+                            </g>
+                          </svg>
+                          <span className="font-semibold text-slate-700">
+                            {compass}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                <p className="text-[10px] text-slate-500">
+                  0° North · 90° East · 180° South · 270° West
+                </p>
+              </div>
+            )}
           </div>
         )}
 

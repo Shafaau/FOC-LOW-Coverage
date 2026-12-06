@@ -6,12 +6,19 @@ import {
   FEMTO_STATUS_OPTIONS,
   FUVAHMULAH_CENTER,
   GisZoneFeature,
+  MobileSiteCell,
 } from '../types/gis';
 import {
   formatAreaHectares,
   formatAreaSqMeters,
   normalizeTileUrl,
 } from './gisGeometry';
+import {
+  formatAzimuthDisplay,
+  formatCellsSummary,
+  getCellTypeColor,
+  getShortCellLabel,
+} from './mobileCells';
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
@@ -165,9 +172,96 @@ function drawMobileSiteMarker(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  color: string
+  color: string,
+  cells: MobileSiteCell[] = []
 ) {
   ctx.save();
+
+  // Draw directional azimuth arrows behind the tower badge
+  cells.forEach((cell, idx) => {
+    const az = ((cell.azimuth % 360) + 360) % 360;
+    const rad = (az * Math.PI) / 180;
+    const cellColor = getCellTypeColor(cell.cellType);
+    const overlapCount = cells
+      .slice(0, idx)
+      .filter((prev) => {
+        const prevAz = ((prev.azimuth % 360) + 360) % 360;
+        const diff = Math.abs(prevAz - az);
+        return Math.min(diff, 360 - diff) < 16;
+      }).length;
+
+    const lateralOffset =
+      overlapCount === 0
+        ? 0
+        : (overlapCount % 2 === 1 ? 1 : -1) * Math.ceil(overlapCount / 2) * 6;
+    const tipDist = 48 + overlapCount * 9;
+    const shaftEndDist = tipDist - 9;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rad);
+    ctx.translate(lateralOffset, 0);
+
+    // White halo shaft & arrowhead
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 4.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(0, -shaftEndDist);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath();
+    ctx.moveTo(0, -(tipDist + 2));
+    ctx.lineTo(-5.5, -(shaftEndDist - 1.5));
+    ctx.lineTo(5.5, -(shaftEndDist - 1.5));
+    ctx.closePath();
+    ctx.fill();
+
+    // Colored shaft & arrowhead
+    ctx.strokeStyle = cellColor;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(0, -shaftEndDist);
+    ctx.stroke();
+
+    ctx.fillStyle = cellColor;
+    ctx.beginPath();
+    ctx.moveTo(0, -tipDist);
+    ctx.lineTo(-4.2, -(shaftEndDist - 1));
+    ctx.lineTo(4.2, -(shaftEndDist - 1));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Upright compact label pill near arrowhead
+    const labelDist = tipDist + 11;
+    const lx = x + labelDist * Math.sin(rad) + lateralOffset * Math.cos(rad);
+    const ly = y - labelDist * Math.cos(rad) + lateralOffset * Math.sin(rad);
+    const labelText = `${getShortCellLabel(cell.cellType)} ${formatAzimuthDisplay(az)}`;
+
+    ctx.save();
+    ctx.font = 'bold 8px sans-serif';
+    const textW = ctx.measureText(labelText).width;
+    const pillW = Math.max(28, textW + 8);
+    const pillH = 13;
+
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.strokeStyle = cellColor;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.roundRect(lx - pillW / 2, ly - pillH / 2, pillW, pillH, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0F172A';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, lx, ly + 0.5);
+    ctx.restore();
+  });
 
   // Circular radio tower badge centered at (x, y)
   ctx.beginPath();
@@ -314,7 +408,7 @@ export async function exportMapToPdf(options: {
     const [lng, lat] = zone.geometry.coordinates;
     const pt = map.latLngToContainerPoint([lat, lng]);
     if (zone.shapeType === 'mobile_site') {
-      drawMobileSiteMarker(ctx, pt.x, pt.y, zone.color);
+      drawMobileSiteMarker(ctx, pt.x, pt.y, zone.color, zone.cells);
     } else {
       drawMarkerPin(ctx, pt.x, pt.y, zone.color);
     }
@@ -859,7 +953,14 @@ export async function exportMapToPdf(options: {
             : `${formatAreaHectares(z.areaHectares)} (${formatAreaSqMeters(z.areaSqMeters)})`;
         pdf.text(metricText, margin + 163, rowY);
 
-        const notesText = (z.notes || '-').replace(/\s+/g, ' ').slice(0, 30);
+        const cellInfo =
+          z.shapeType === 'mobile_site' && z.cells && z.cells.length > 0
+            ? formatCellsSummary(z.cells)
+            : '';
+        const combinedNotes = [cellInfo, z.notes || '']
+          .filter(Boolean)
+          .join(' | ');
+        const notesText = (combinedNotes || '-').replace(/\s+/g, ' ').slice(0, 34);
         pdf.text(notesText, margin + 218, rowY);
 
         pdf.setDrawColor(241, 245, 249);

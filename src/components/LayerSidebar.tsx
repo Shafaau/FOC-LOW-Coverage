@@ -434,6 +434,17 @@ export function LayerSidebar({
                         </span>
                       </>
                     )}
+                    {zone.shapeType === 'mobile_site' &&
+                      zone.cells &&
+                      zone.cells.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-sans font-medium text-blue-700">
+                            {zone.cells.length}{' '}
+                            {zone.cells.length === 1 ? 'cell' : 'cells'}
+                          </span>
+                        </>
+                      )}
                     <span aria-hidden="true">·</span>
                     {zone.geometryType === 'Point' ? (
                       <span>
