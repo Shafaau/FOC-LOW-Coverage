@@ -38,6 +38,10 @@ import {
   sanitizeZoneId,
   zonesToGeoJSON,
 } from './utils/gisGeometry';
+import {
+  getUsedCellTypeLegend,
+  PRIMARY_CELL_TYPE_COLORS,
+} from './utils/mobileCells';
 import { exportMapToPdf } from './utils/pdfExport';
 import {
   loadLayerSettings,
@@ -656,6 +660,17 @@ export default function App() {
       .values()
   );
 
+  const cellArrowLegend = useMemo(() => {
+    const used = getUsedCellTypeLegend(zones);
+    if (used.length > 0) return used;
+    const hasMobileSite = zones.some((z) => z.shapeType === 'mobile_site');
+    if (!hasMobileSite) return [];
+    return PRIMARY_CELL_TYPE_COLORS.map((entry) => ({
+      ...entry,
+      count: 0,
+    }));
+  }, [zones]);
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
       {/* Compact Top Bar */}
@@ -831,6 +846,47 @@ export default function App() {
                       </span>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {cellArrowLegend.length > 0 && (
+                <div className="mt-2.5 border-t border-slate-100 pt-2">
+                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Cell Type Arrows (All Sites)
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {cellArrowLegend.map((entry) => (
+                      <div
+                        key={entry.cellType}
+                        className="flex items-center gap-1.5 text-[11px]"
+                      >
+                        <svg
+                          width="14"
+                          height="10"
+                          viewBox="0 0 14 10"
+                          className="shrink-0"
+                          aria-hidden="true"
+                        >
+                          <line
+                            x1="1"
+                            y1="5"
+                            x2="10"
+                            y2="5"
+                            stroke={entry.color}
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                          />
+                          <polygon
+                            points="13,5 8.5,2 8.5,8"
+                            fill={entry.color}
+                          />
+                        </svg>
+                        <span className="truncate font-medium text-slate-800">
+                          {entry.cellType}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

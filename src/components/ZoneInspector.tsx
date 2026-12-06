@@ -19,6 +19,7 @@ import {
 import {
   formatCompassDirection,
   getCellTypeColor,
+  PRIMARY_CELL_TYPE_COLORS,
 } from '../utils/mobileCells';
 
 interface ZoneInspectorProps {
@@ -372,6 +373,25 @@ export function ZoneInspector({
                     </div>
                   );
                 })}
+                <div className="rounded border border-slate-200 bg-white px-2 py-1.5">
+                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Arrow Color Key (All Mobile Sites)
+                  </p>
+                  <div className="flex flex-wrap gap-x-2.5 gap-y-1">
+                    {PRIMARY_CELL_TYPE_COLORS.map((entry) => (
+                      <div
+                        key={entry.cellType}
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-700"
+                      >
+                        <span
+                          className="inline-block h-2 w-3 rounded-xs"
+                          style={{ backgroundColor: entry.color }}
+                        />
+                        <span>{entry.cellType}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
                 <p className="text-[10px] text-slate-500">
                   0° North · 90° East · 180° South · 270° West
                 </p>

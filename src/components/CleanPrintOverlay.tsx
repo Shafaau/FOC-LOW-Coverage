@@ -7,6 +7,10 @@ import {
   GisZoneFeature,
 } from '../types/gis';
 import { formatAreaHectares, formatAreaSqMeters } from '../utils/gisGeometry';
+import {
+  getUsedCellTypeLegend,
+  PRIMARY_CELL_TYPE_COLORS,
+} from '../utils/mobileCells';
 
 interface CleanPrintOverlayProps {
   zones: GisZoneFeature[];
@@ -107,6 +111,14 @@ export function CleanPrintOverlay({
     }));
 
   const totalSqMeters = zones.reduce((acc, z) => acc + (z.areaSqMeters || 0), 0);
+
+  const usedCells = getUsedCellTypeLegend(zones);
+  const cellArrowLegend =
+    usedCells.length > 0
+      ? usedCells
+      : zones.some((z) => z.shapeType === 'mobile_site')
+        ? PRIMARY_CELL_TYPE_COLORS.map((entry) => ({ ...entry, count: 0 }))
+        : [];
 
   return (
     <div className="pointer-events-none fixed inset-0 z-[1000] flex flex-col justify-between p-4 print:p-0">
@@ -267,6 +279,54 @@ export function CleanPrintOverlay({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {cellArrowLegend.length > 0 && (
+            <div className="mt-2.5 border-t border-slate-200 pt-2">
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                Cell Type Arrows (All Mobile Sites)
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {cellArrowLegend.map((entry) => (
+                  <div
+                    key={entry.cellType}
+                    className="flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <svg
+                        width="14"
+                        height="10"
+                        viewBox="0 0 14 10"
+                        className="shrink-0"
+                        aria-hidden="true"
+                      >
+                        <line
+                          x1="1"
+                          y1="5"
+                          x2="10"
+                          y2="5"
+                          stroke={entry.color}
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                        />
+                        <polygon
+                          points="13,5 8.5,2 8.5,8"
+                          fill={entry.color}
+                        />
+                      </svg>
+                      <span className="truncate font-medium text-slate-900">
+                        {entry.cellType}
+                      </span>
+                    </div>
+                    {entry.count > 0 && (
+                      <span className="text-[10px] text-slate-500 font-mono-tabular">
+                        ({entry.count})
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

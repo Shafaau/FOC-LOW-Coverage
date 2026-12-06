@@ -18,6 +18,8 @@ import {
   formatCellsSummary,
   getCellTypeColor,
   getShortCellLabel,
+  getUsedCellTypeLegend,
+  PRIMARY_CELL_TYPE_COLORS,
 } from './mobileCells';
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -582,8 +584,22 @@ export async function exportMapToPdf(options: {
     }
   );
 
+  const usedCellLegend = getUsedCellTypeLegend(zones);
+  const cellArrowLegend =
+    usedCellLegend.length > 0
+      ? usedCellLegend
+      : zones.some((z) => z.shapeType === 'mobile_site')
+        ? PRIMARY_CELL_TYPE_COLORS.map((entry) => ({ ...entry, count: 0 }))
+        : [];
+  const cellLegendRows = Math.ceil(cellArrowLegend.length / 2);
+  const cellLegendHeight =
+    cellArrowLegend.length > 0 ? 10 + cellLegendRows * 4.5 : 0;
+
   const maxLegendY =
-    totalSqMeters > 0 ? legY + mapBoxH - 18 : legY + mapBoxH - 6;
+    legY +
+    mapBoxH -
+    (totalSqMeters > 0 ? 18 : 6) -
+    cellLegendHeight;
   let cursorY = legY + 17;
   let legendTruncated = false;
 
@@ -696,6 +712,56 @@ export async function exportMapToPdf(options: {
       pdf.setTextColor(100, 116, 139);
       pdf.text('Full schedule on Page 2...', legX + 5, maxLegendY + 1.5);
     }
+  }
+
+  // Cell Type Arrows reference (uniform across all mobile sites)
+  if (cellArrowLegend.length > 0) {
+    const cellBoxTop =
+      legY + mapBoxH - (totalSqMeters > 0 ? 15 : 3) - cellLegendHeight;
+    pdf.setDrawColor(226, 232, 240);
+    pdf.line(legX + 4, cellBoxTop, legX + legendW - 4, cellBoxTop);
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(6.8);
+    pdf.setTextColor(71, 85, 105);
+    pdf.text('CELL TYPE ARROWS (ALL SITES)', legX + 4, cellBoxTop + 4);
+
+    cellArrowLegend.forEach((entry, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const itemX = legX + 4 + col * ((legendW - 8) / 2);
+      const itemY = cellBoxTop + 8.5 + row * 4.5;
+
+      const cleanHex = entry.color.replace('#', '');
+      const num = parseInt(cleanHex, 16);
+      const r = Number.isNaN(num) ? 37 : (num >> 16) & 255;
+      const g = Number.isNaN(num) ? 99 : (num >> 8) & 255;
+      const b = Number.isNaN(num) ? 235 : num & 255;
+
+      // Small directional arrow swatch
+      pdf.setDrawColor(r, g, b);
+      pdf.setLineWidth(0.7);
+      pdf.line(itemX, itemY - 1, itemX + 3.8, itemY - 1);
+      pdf.setFillColor(r, g, b);
+      pdf.triangle(
+        itemX + 5.2,
+        itemY - 1,
+        itemX + 3.3,
+        itemY - 2,
+        itemX + 3.3,
+        itemY,
+        'F'
+      );
+
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(6.8);
+      pdf.setTextColor(15, 23, 42);
+      const label =
+        entry.cellType.length > 13
+          ? `${entry.cellType.slice(0, 12)}..`
+          : entry.cellType;
+      pdf.text(label, itemX + 6.5, itemY);
+    });
   }
 
   // Total Surveyed Area footer inside legend
