@@ -219,7 +219,7 @@ export async function exportMapToPdf(options: {
     map,
     zones,
     layerSettings,
-    title = 'FOC Mobile Coverage Log',
+    title = 'Fuvahmulah Low Coverage and FEMTO Status',
   } = options;
 
   const size = map.getSize();

@@ -241,8 +241,18 @@ export default function App() {
         text: 'Signed in. Shared Mapped Areas are now synced.',
       });
     } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
       const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes('popup-closed-by-user')) {
+      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setNotice({
+          type: 'error',
+          text: `Domain "${host}" is not authorized in Firebase Auth. Add it under Firebase Console → Authentication → Settings → Authorized domains.`,
+        });
+      } else if (!msg.includes('popup-closed-by-user')) {
         setNotice({
           type: 'error',
           text: `Google sign-in failed: ${msg}`,
@@ -600,7 +610,7 @@ export default function App() {
           map,
           zones,
           layerSettings,
-          title: customTitle || 'FOC Mobile Coverage Log',
+          title: customTitle || 'Fuvahmulah Low Coverage and FEMTO Status',
         });
         setNotice({
           type: 'success',
@@ -661,8 +671,8 @@ export default function App() {
                 <PanelLeftOpen className="h-4 w-4" />
               )}
             </button>
-            <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-              Fuvahmulah GIS
+            <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap truncate max-w-[220px] sm:max-w-none">
+              Fuvahmulah Low Coverage and FEMTO Status
             </span>
           </div>
 

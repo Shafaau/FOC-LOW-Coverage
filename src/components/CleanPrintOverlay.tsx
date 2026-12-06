@@ -37,7 +37,9 @@ export function CleanPrintOverlay({
   onExportPdf,
   onExitPrintMode,
 }: CleanPrintOverlayProps) {
-  const [mapTitle, setMapTitle] = useState('FOC Mobile Coverage Log');
+  const [mapTitle, setMapTitle] = useState(
+    'Fuvahmulah Low Coverage and FEMTO Status'
+  );
 
   // Aggregate legend items categorized by FEMTO Status & Coverage Log, excluding unassigned
   const statusMap = new Map<
