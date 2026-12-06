@@ -1,16 +1,19 @@
 import { useRef, useState } from 'react';
 import {
+  CloudUpload,
   Download,
   Eye,
   EyeOff,
   FileDown,
   Layers,
+  LogIn,
   MapPin,
   Printer,
   Radio,
   Search,
   Square,
   Upload,
+  Users,
 } from 'lucide-react';
 import {
   BaseMapOption,
@@ -28,6 +31,13 @@ interface LayerSidebarProps {
   zones: GisZoneFeature[];
   selectedZoneId: string | null;
   isExportingPdf: boolean;
+  authReady: boolean;
+  isSignedIn: boolean;
+  authBusy: boolean;
+  unsyncedLocalCount: number;
+  isSyncingLocal: boolean;
+  onSignIn: () => void;
+  onSyncLocalZones: () => void;
   onUpdateLayerSettings: (patch: Partial<DroneLayerSettings>) => void;
   onSelectZone: (zoneId: string) => void;
   onFocusZone: (zoneId: string) => void;
@@ -42,6 +52,13 @@ export function LayerSidebar({
   zones,
   selectedZoneId,
   isExportingPdf,
+  authReady,
+  isSignedIn,
+  authBusy,
+  unsyncedLocalCount,
+  isSyncingLocal,
+  onSignIn,
+  onSyncLocalZones,
   onUpdateLayerSettings,
   onSelectZone,
   onFocusZone,
@@ -201,13 +218,62 @@ export function LayerSidebar({
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="border-b border-slate-100 px-4 pt-3.5 pb-2.5">
           <div className="mb-2 flex items-baseline justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Mapped Areas
-            </h2>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Mapped Areas
+              </h2>
+              {isSignedIn && (
+                <span
+                  className="inline-flex items-center gap-1 rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-medium text-teal-700"
+                  title="Shared across signed-in collaborators"
+                >
+                  <Users className="h-2.5 w-2.5" />
+                  <span>Shared</span>
+                </span>
+              )}
+            </div>
             <span className="text-xs text-slate-500 font-mono-tabular">
               {filteredZones.length} {filteredZones.length === 1 ? 'item' : 'items'}
             </span>
           </div>
+
+          {authReady && !isSignedIn && (
+            <div className="mb-2.5 rounded-md border border-teal-200 bg-teal-50/70 p-2.5">
+              <p className="text-[11px] leading-relaxed text-slate-700">
+                Sign in with Google to load and collaboratively edit shared Mapped Areas across the site.
+              </p>
+              <button
+                type="button"
+                onClick={onSignIn}
+                disabled={authBusy}
+                className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-teal-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-60 transition-colors"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>{authBusy ? 'Signing in...' : 'Sign in with Google'}</span>
+              </button>
+            </div>
+          )}
+
+          {isSignedIn && unsyncedLocalCount > 0 && (
+            <div className="mb-2.5 rounded-md border border-amber-200 bg-amber-50 p-2.5">
+              <p className="text-[11px] leading-relaxed text-amber-900">
+                {unsyncedLocalCount} local {unsyncedLocalCount === 1 ? 'area' : 'areas'} saved on this browser {unsyncedLocalCount === 1 ? 'is' : 'are'} not on the shared map yet.
+              </p>
+              <button
+                type="button"
+                onClick={onSyncLocalZones}
+                disabled={isSyncingLocal}
+                className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-60 transition-colors"
+              >
+                <CloudUpload className="h-3.5 w-3.5" />
+                <span>
+                  {isSyncingLocal
+                    ? 'Uploading...'
+                    : `Upload ${unsyncedLocalCount} to Shared Map`}
+                </span>
+              </button>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <div className="relative">

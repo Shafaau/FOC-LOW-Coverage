@@ -24,15 +24,32 @@ export class ErrorBoundary extends Component<
 
   render() {
     if (this.state.error) {
+      let displayMessage =
+        this.state.error.message || 'An unexpected runtime error occurred.';
+      try {
+        const parsed = JSON.parse(displayMessage) as {
+          error?: string;
+          operationType?: string;
+          path?: string;
+        };
+        if (parsed && typeof parsed.error === 'string') {
+          displayMessage = `${parsed.error}${
+            parsed.operationType || parsed.path
+              ? ` (${[parsed.operationType, parsed.path].filter(Boolean).join(' on ')})`
+              : ''
+          }`;
+        }
+      } catch {
+        // Not structured JSON; keep raw error message
+      }
+
       return (
         <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-slate-900">
           <div className="w-full max-w-lg rounded-lg border border-red-200 bg-white p-6 shadow-sm">
             <h1 className="text-base font-bold text-red-700">
               Unable to load Fuvahmulah GIS
             </h1>
-            <p className="mt-2 text-sm text-slate-600">
-              {this.state.error.message || 'An unexpected runtime error occurred.'}
-            </p>
+            <p className="mt-2 text-sm text-slate-600">{displayMessage}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}

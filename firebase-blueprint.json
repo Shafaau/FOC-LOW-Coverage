@@ -1,0 +1,156 @@
+{
+  "entities": {
+    "LatLngPoint": {
+      "title": "LatLngPoint",
+      "description": "Geographic coordinate point with latitude and longitude.",
+      "type": "object",
+      "properties": {
+        "lat": {
+          "type": "number",
+          "description": "Latitude in decimal degrees."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude in decimal degrees."
+        }
+      },
+      "required": ["lat", "lng"]
+    },
+    "Zone": {
+      "title": "Zone",
+      "description": "Shared Fuvahmulah GIS mapped area, coverage zone, marker, or mobile site.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "isCustomCategory": {
+          "type": "boolean"
+        },
+        "coverage": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "femtoStatus": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "coverageLog": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "color": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "shapeType": {
+          "type": "string",
+          "enum": ["polygon", "rectangle", "marker", "mobile_site"]
+        },
+        "geometryType": {
+          "type": "string",
+          "enum": ["Point", "Polygon", "MultiPolygon"]
+        },
+        "point": {
+          "type": "object",
+          "$ref": "#/entities/LatLngPoint",
+          "description": "Point coordinates when geometryType is Point."
+        },
+        "rings": {
+          "type": "array",
+          "description": "Native list of polygon ring maps ({ polygonIndex, points: [{ lat, lng }] }) when geometryType is Polygon or MultiPolygon."
+        },
+        "centroid": {
+          "type": "object",
+          "$ref": "#/entities/LatLngPoint"
+        },
+        "areaSqMeters": {
+          "type": "number"
+        },
+        "areaHectares": {
+          "type": "number"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["shared"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "category",
+        "isCustomCategory",
+        "coverage",
+        "femtoStatus",
+        "coverageLog",
+        "color",
+        "notes",
+        "shapeType",
+        "geometryType",
+        "centroid",
+        "areaSqMeters",
+        "areaHectares",
+        "visibility",
+        "createdByUid",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/zones/{zoneId}": {
+      "schema": {
+        "$ref": "#/entities/Zone"
+      },
+      "description": "Shared mapped areas and field markers synchronized across all signed-in collaborators."
+    }
+  }
+}

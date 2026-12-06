@@ -1,0 +1,204 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidLatLng(pt) {
+      return pt is map
+        && pt.keys().hasAll(['lat', 'lng'])
+        && pt.keys().hasOnly(['lat', 'lng'])
+        && pt.lat is number && pt.lat >= -90 && pt.lat <= 90
+        && pt.lng is number && pt.lng >= -180 && pt.lng <= 180;
+    }
+
+    function isValidRing(ring) {
+      return ring is map
+        && ring.keys().hasAll(['polygonIndex', 'points'])
+        && ring.keys().hasOnly(['polygonIndex', 'points'])
+        && ring.polygonIndex is int
+        && ring.polygonIndex >= 0
+        && ring.polygonIndex <= 20
+        && ring.points is list
+        && ring.points.size() >= 3
+        && ring.points.size() <= 5000
+        && isValidLatLng(ring.points[0]);
+    }
+
+    function isValidZone(data, zoneId) {
+      return data.keys().hasAll([
+          'id',
+          'label',
+          'category',
+          'isCustomCategory',
+          'coverage',
+          'femtoStatus',
+          'coverageLog',
+          'color',
+          'notes',
+          'shapeType',
+          'geometryType',
+          'centroid',
+          'areaSqMeters',
+          'areaHectares',
+          'visibility',
+          'createdByUid',
+          'updatedByUid',
+          'updatedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'label',
+          'category',
+          'isCustomCategory',
+          'coverage',
+          'femtoStatus',
+          'coverageLog',
+          'color',
+          'notes',
+          'shapeType',
+          'geometryType',
+          'point',
+          'rings',
+          'centroid',
+          'areaSqMeters',
+          'areaHectares',
+          'visibility',
+          'createdByUid',
+          'updatedByUid',
+          'updatedByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == zoneId
+        && isValidId(data.id)
+        && data.label is string && data.label.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.isCustomCategory is bool
+        && data.coverage is string && data.coverage.size() <= 40
+        && data.femtoStatus is string && data.femtoStatus.size() <= 40
+        && data.coverageLog is string && data.coverageLog.size() <= 40
+        && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9A-Fa-f]{6}$')
+        && data.notes is string && data.notes.size() <= 2000
+        && data.shapeType in ['polygon', 'rectangle', 'marker', 'mobile_site']
+        && data.geometryType in ['Point', 'Polygon', 'MultiPolygon']
+        && isValidLatLng(data.centroid)
+        && data.areaSqMeters is number && data.areaSqMeters >= 0 && data.areaSqMeters <= 1000000000000
+        && data.areaHectares is number && data.areaHectares >= 0 && data.areaHectares <= 100000000
+        && data.visibility == 'shared'
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 && data.updatedByUid == request.auth.uid
+        && data.updatedByName is string && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (
+          (data.geometryType == 'Point' && ('point' in data) && !('rings' in data) && isValidLatLng(data.point))
+          || ((data.geometryType == 'Polygon' || data.geometryType == 'MultiPolygon') && ('rings' in data) && !('point' in data) && data.rings is list && data.rings.size() >= 1 && data.rings.size() <= 50 && isValidRing(data.rings[0]))
+        );
+    }
+
+    function isGeometryUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'geometryType',
+        'point',
+        'rings',
+        'centroid',
+        'areaSqMeters',
+        'areaHectares',
+        'updatedByUid',
+        'updatedByName',
+        'updatedAt'
+      ]);
+    }
+
+    function isMetadataUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'label',
+        'category',
+        'isCustomCategory',
+        'coverage',
+        'femtoStatus',
+        'coverageLog',
+        'shapeType',
+        'color',
+        'notes',
+        'updatedByUid',
+        'updatedByName',
+        'updatedAt'
+      ]);
+    }
+
+    function isFullReplaceUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'label',
+        'category',
+        'isCustomCategory',
+        'coverage',
+        'femtoStatus',
+        'coverageLog',
+        'shapeType',
+        'color',
+        'notes',
+        'geometryType',
+        'point',
+        'rings',
+        'centroid',
+        'areaSqMeters',
+        'areaHectares',
+        'updatedByUid',
+        'updatedByName',
+        'updatedAt'
+      ]);
+    }
+
+    match /zones/{zoneId} {
+      allow get: if isSignedIn() && isValidId(zoneId) && existing().visibility == 'shared';
+      allow list: if isSignedIn() && resource.data.visibility == 'shared';
+      allow create: if isVerifiedUser()
+        && isValidId(zoneId)
+        && isValidZone(incoming(), zoneId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(zoneId)
+        && existing().visibility == 'shared'
+        && isValidZone(incoming(), zoneId)
+        && incoming().id == existing().id
+        && incoming().visibility == existing().visibility
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isGeometryUpdate() || isMetadataUpdate() || isFullReplaceUpdate());
+      allow delete: if isVerifiedUser()
+        && isValidId(zoneId)
+        && existing().visibility == 'shared';
+    }
+  }
+}

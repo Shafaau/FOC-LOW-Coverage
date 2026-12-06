@@ -395,6 +395,14 @@ export function ZoneInspector({
                 {new Date(zone.updatedAt).toLocaleString()}
               </dd>
             </div>
+            {zone.updatedByName && (
+              <div className="flex items-center justify-between py-0.5">
+                <dt className="text-slate-500">Edited by</dt>
+                <dd className="max-w-[165px] truncate text-slate-600">
+                  {zone.updatedByName}
+                </dd>
+              </div>
+            )}
           </dl>
         </div>
       </div>

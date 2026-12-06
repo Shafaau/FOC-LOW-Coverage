@@ -44,6 +44,9 @@ export interface GisZoneDocument {
   areaHectares: number;
   createdAt: string;
   updatedAt: string;
+  createdByUid?: string;
+  updatedByUid?: string;
+  updatedByName?: string;
 }
 
 /**

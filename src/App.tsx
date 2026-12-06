@@ -1,10 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import L from 'leaflet';
-import { Compass, List, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import {
+  Compass,
+  List,
+  LogIn,
+  LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-react';
+import firebaseConfig from '../firebase-applet-config.json';
 import { CleanPrintOverlay } from './components/CleanPrintOverlay';
 import { LayerSidebar } from './components/LayerSidebar';
 import { MapCanvas } from './components/MapCanvas';
 import { ZoneInspector } from './components/ZoneInspector';
+import { auth, googleProvider } from './firebase';
 import {
   DroneLayerSettings,
   FUVAHMULAH_WARDS,
@@ -13,10 +23,19 @@ import {
   ShapeType,
 } from './types/gis';
 import {
+  createZoneInFirestore,
+  deleteZoneInFirestore,
+  subscribeToSharedZones,
+  syncZonesBatchToFirestore,
+  updateZoneGeometryInFirestore,
+  updateZoneMetadataInFirestore,
+} from './utils/firestoreZones';
+import {
   computeGeometryMetrics,
   formatAreaHectares,
   generateZoneId,
   parseGeoJSONToZones,
+  sanitizeZoneId,
   zonesToGeoJSON,
 } from './utils/gisGeometry';
 import { exportMapToPdf } from './utils/pdfExport';
@@ -27,10 +46,50 @@ import {
   saveZonesToStorage,
 } from './utils/storage';
 
+type ZoneMetaPatch = Partial<
+  Pick<
+    GisZoneFeature,
+    | 'label'
+    | 'category'
+    | 'isCustomCategory'
+    | 'coverage'
+    | 'femtoStatus'
+    | 'coverageLog'
+    | 'shapeType'
+    | 'color'
+    | 'notes'
+  >
+>;
+
+interface PendingMetaEdit {
+  patch: ZoneMetaPatch;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const METADATA_DEBOUNCE_MS = 1000;
+
+function isQuotaExceededError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('Quota exceeded') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('Free daily')
+  );
+}
+
 export default function App() {
-  const [zones, setZones] = useState<GisZoneFeature[]>(() =>
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  const [localZones, setLocalZones] = useState<GisZoneFeature[]>(() =>
     loadZonesFromStorage()
   );
+  const [sharedZones, setSharedZones] = useState<GisZoneFeature[]>([]);
+  const [sharedSnapshotLoaded, setSharedSnapshotLoaded] = useState(false);
+  const [isSyncingLocal, setIsSyncingLocal] = useState(false);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+
   const [layerSettings, setLayerSettings] = useState<DroneLayerSettings>(() =>
     loadLayerSettings()
   );
@@ -41,6 +100,9 @@ export default function App() {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [showMapLegend, setShowMapLegend] = useState(false);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const pendingMetaRef = useRef<Map<string, PendingMetaEdit>>(new Map());
+  const userRef = useRef<User | null>(null);
+
   const [focusRequest, setFocusRequest] = useState<{
     zoneId: string;
     nonce: number;
@@ -52,8 +114,63 @@ export default function App() {
   } | null>(null);
 
   useEffect(() => {
-    saveZonesToStorage(zones);
-  }, [zones]);
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleFirestoreFailure = useCallback((err: unknown) => {
+    if (isQuotaExceededError(err)) {
+      const upgradeUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+      setNotice({
+        type: 'error',
+        text: `Daily Firestore free-tier quota exceeded (resets midnight Pacific). Manage quota: ${upgradeUrl}`,
+      });
+      return;
+    }
+    setFatalError(err instanceof Error ? err : new Error(String(err)));
+  }, []);
+
+  const uid = user?.uid ?? null;
+  useEffect(() => {
+    if (!authReady || !uid) {
+      setSharedZones([]);
+      setSharedSnapshotLoaded(false);
+      return;
+    }
+
+    const unsubscribe = subscribeToSharedZones(
+      (incomingZones) => {
+        const pendingMap = pendingMetaRef.current;
+        const merged =
+          pendingMap.size === 0
+            ? incomingZones
+            : incomingZones.map((zone) => {
+                const pending = pendingMap.get(zone.id);
+                return pending ? { ...zone, ...pending.patch } : zone;
+              });
+        setSharedZones(merged);
+        setSharedSnapshotLoaded(true);
+      },
+      (err) => {
+        handleFirestoreFailure(err);
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [authReady, uid, handleFirestoreFailure]);
+
+  useEffect(() => {
+    saveZonesToStorage(localZones);
+  }, [localZones]);
 
   useEffect(() => {
     saveLayerSettings(layerSettings);
@@ -61,11 +178,124 @@ export default function App() {
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 4000);
+    const timer = setTimeout(() => setNotice(null), 5000);
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const flushPendingMetaEdit = useCallback(
+    async (zoneId: string) => {
+      const pending = pendingMetaRef.current.get(zoneId);
+      if (!pending) return;
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+      }
+      pendingMetaRef.current.delete(zoneId);
+
+      const activeUser = userRef.current;
+      if (!activeUser) return;
+      try {
+        await updateZoneMetadataInFirestore(zoneId, pending.patch, activeUser);
+      } catch (err) {
+        handleFirestoreFailure(err);
+      }
+    },
+    [handleFirestoreFailure]
+  );
+
+  const flushAllPendingMetaEdits = useCallback(async () => {
+    const ids = Array.from(pendingMetaRef.current.keys());
+    await Promise.all(ids.map((id) => flushPendingMetaEdit(id)));
+  }, [flushPendingMetaEdit]);
+
+  useEffect(() => {
+    return () => {
+      for (const pending of pendingMetaRef.current.values()) {
+        if (pending.timer) {
+          clearTimeout(pending.timer);
+        }
+      }
+      pendingMetaRef.current.clear();
+    };
+  }, []);
+
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  const zones = user ? sharedZones : localZones;
   const selectedZone = zones.find((z) => z.id === selectedZoneId) ?? null;
+
+  const unsyncedLocalZones = useMemo(() => {
+    if (!user || !sharedSnapshotLoaded || localZones.length === 0) return [];
+    const sharedIds = new Set(sharedZones.map((z) => z.id));
+    return localZones.filter((z) => !sharedIds.has(sanitizeZoneId(z.id)));
+  }, [user, sharedSnapshotLoaded, localZones, sharedZones]);
+
+  const handleSignIn = useCallback(async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      setNotice({
+        type: 'success',
+        text: 'Signed in. Shared Mapped Areas are now synced.',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('popup-closed-by-user')) {
+        setNotice({
+          type: 'error',
+          text: `Google sign-in failed: ${msg}`,
+        });
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [authBusy]);
+
+  const handleSignOut = useCallback(async () => {
+    if (authBusy) return;
+    setAuthBusy(true);
+    try {
+      await flushAllPendingMetaEdits();
+      await signOut(auth);
+      setSelectedZoneId(null);
+      setAutoFocusZoneId(null);
+      setNotice({
+        type: 'success',
+        text: 'Signed out of shared workspace.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Sign-out failed.',
+      });
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [authBusy, flushAllPendingMetaEdits]);
+
+  const handleSyncLocalZones = useCallback(async () => {
+    if (!user || unsyncedLocalZones.length === 0 || isSyncingLocal) return;
+    setIsSyncingLocal(true);
+    try {
+      const existingIds = new Set(sharedZones.map((z) => z.id));
+      const count = await syncZonesBatchToFirestore(
+        unsyncedLocalZones,
+        existingIds,
+        user
+      );
+      setLocalZones([]);
+      setNotice({
+        type: 'success',
+        text: `Uploaded ${count} local ${count === 1 ? 'area' : 'areas'} to the shared map.`,
+      });
+    } catch (err) {
+      handleFirestoreFailure(err);
+    } finally {
+      setIsSyncingLocal(false);
+    }
+  }, [user, unsyncedLocalZones, isSyncingLocal, sharedZones, handleFirestoreFailure]);
 
   const handleUpdateLayerSettings = useCallback(
     (patch: Partial<DroneLayerSettings>) => {
@@ -80,54 +310,69 @@ export default function App() {
       const defaultWard = FUVAHMULAH_WARDS[0];
       const now = new Date().toISOString();
       const id = generateZoneId();
+      const activeUser = userRef.current;
 
-      setZones((prev) => {
-        const count = prev.length + 1;
-        const defaultLabel =
-          shapeType === 'mobile_site'
-            ? `Mobile Site ${count}`
-            : shapeType === 'marker'
-              ? `Marker ${count}`
-              : shapeType === 'rectangle'
-                ? `Parcel ${count}`
-                : `Zone ${count}`;
+      const currentZones = activeUser ? sharedZones : localZones;
+      const count = currentZones.length + 1;
+      const defaultLabel =
+        shapeType === 'mobile_site'
+          ? `Mobile Site ${count}`
+          : shapeType === 'marker'
+            ? `Marker ${count}`
+            : shapeType === 'rectangle'
+              ? `Parcel ${count}`
+              : `Zone ${count}`;
 
-        const nextZone: GisZoneFeature = {
-          id,
-          label: defaultLabel,
-          category: defaultWard.name,
-          isCustomCategory: false,
-          coverage: '',
-          femtoStatus: '',
-          coverageLog: '',
-          color: defaultWard.color,
-          notes: '',
-          shapeType,
-          geometryType: geometry.type,
-          geometryJson: JSON.stringify(geometry),
-          geometry,
-          centroid: metrics.centroid,
-          areaSqMeters: metrics.areaSqMeters,
-          areaHectares: metrics.areaHectares,
-          createdAt: now,
-          updatedAt: now,
-        };
+      const nextZone: GisZoneFeature = {
+        id,
+        label: defaultLabel,
+        category: defaultWard.name,
+        isCustomCategory: false,
+        coverage: '',
+        femtoStatus: '',
+        coverageLog: '',
+        color: defaultWard.color,
+        notes: '',
+        shapeType,
+        geometryType: geometry.type,
+        geometryJson: JSON.stringify(geometry),
+        geometry,
+        centroid: metrics.centroid,
+        areaSqMeters: metrics.areaSqMeters,
+        areaHectares: metrics.areaHectares,
+        createdAt: now,
+        updatedAt: now,
+        ...(activeUser
+          ? {
+              createdByUid: activeUser.uid,
+              updatedByUid: activeUser.uid,
+              updatedByName: activeUser.displayName || 'Field User',
+            }
+          : {}),
+      };
 
-        return [nextZone, ...prev];
-      });
+      if (activeUser) {
+        setSharedZones((prev) => [nextZone, ...prev]);
+        void createZoneInFirestore(nextZone, activeUser).catch(
+          handleFirestoreFailure
+        );
+      } else {
+        setLocalZones((prev) => [nextZone, ...prev]);
+      }
 
       setSelectedZoneId(id);
       setAutoFocusZoneId(id);
     },
-    []
+    [sharedZones, localZones, handleFirestoreFailure]
   );
 
   const handleUpdateGeometry = useCallback(
     (zoneId: string, geometry: GeoJsonGeometry) => {
       const metrics = computeGeometryMetrics(geometry);
       const now = new Date().toISOString();
-      setZones((prev) =>
-        prev.map((zone) =>
+      const activeUser = userRef.current;
+      const applyUpdate = (list: GisZoneFeature[]) =>
+        list.map((zone) =>
           zone.id === zoneId
             ? {
                 ...zone,
@@ -138,58 +383,123 @@ export default function App() {
                 areaSqMeters: metrics.areaSqMeters,
                 areaHectares: metrics.areaHectares,
                 updatedAt: now,
+                ...(activeUser
+                  ? {
+                      updatedByUid: activeUser.uid,
+                      updatedByName: activeUser.displayName || 'Field User',
+                    }
+                  : {}),
               }
             : zone
-        )
-      );
+        );
+
+      if (activeUser) {
+        setSharedZones(applyUpdate);
+        void updateZoneGeometryInFirestore(
+          zoneId,
+          geometry,
+          metrics,
+          activeUser
+        ).catch(handleFirestoreFailure);
+      } else {
+        setLocalZones(applyUpdate);
+      }
     },
-    []
+    [handleFirestoreFailure]
   );
 
   const handleUpdateZoneMeta = useCallback(
-    (
-      zoneId: string,
-      patch: Partial<
-        Pick<
-          GisZoneFeature,
-          | 'label'
-          | 'category'
-          | 'isCustomCategory'
-          | 'coverage'
-          | 'femtoStatus'
-          | 'coverageLog'
-          | 'shapeType'
-          | 'color'
-          | 'notes'
-        >
-      >
-    ) => {
+    (zoneId: string, patch: ZoneMetaPatch) => {
       const now = new Date().toISOString();
-      setZones((prev) =>
-        prev.map((zone) =>
+      const activeUser = userRef.current;
+      const applyPatch = (list: GisZoneFeature[]) =>
+        list.map((zone) =>
           zone.id === zoneId
             ? {
                 ...zone,
                 ...patch,
                 updatedAt: now,
+                ...(activeUser
+                  ? {
+                      updatedByUid: activeUser.uid,
+                      updatedByName: activeUser.displayName || 'Field User',
+                    }
+                  : {}),
               }
             : zone
-        )
-      );
+        );
+
+      if (!activeUser) {
+        setLocalZones(applyPatch);
+        return;
+      }
+
+      setSharedZones(applyPatch);
+
+      const isContinuousTextEdit =
+        patch.label !== undefined ||
+        patch.notes !== undefined ||
+        (patch.category !== undefined && patch.isCustomCategory === true) ||
+        (patch.color !== undefined && patch.category === undefined);
+
+      const existingPending = pendingMetaRef.current.get(zoneId);
+      const mergedPatch: ZoneMetaPatch = {
+        ...(existingPending?.patch ?? {}),
+        ...patch,
+      };
+
+      if (existingPending?.timer) {
+        clearTimeout(existingPending.timer);
+      }
+
+      if (isContinuousTextEdit) {
+        const timer = setTimeout(() => {
+          void flushPendingMetaEdit(zoneId);
+        }, METADATA_DEBOUNCE_MS);
+        pendingMetaRef.current.set(zoneId, { patch: mergedPatch, timer });
+      } else {
+        pendingMetaRef.current.delete(zoneId);
+        void updateZoneMetadataInFirestore(
+          zoneId,
+          mergedPatch,
+          activeUser
+        ).catch(handleFirestoreFailure);
+      }
     },
-    []
+    [flushPendingMetaEdit, handleFirestoreFailure]
   );
 
-  const handleDeleteZone = useCallback((zoneId: string) => {
-    setZones((prev) => prev.filter((z) => z.id !== zoneId));
-    setSelectedZoneId((curr) => (curr === zoneId ? null : curr));
-    setAutoFocusZoneId((curr) => (curr === zoneId ? null : curr));
-  }, []);
+  const handleDeleteZone = useCallback(
+    (zoneId: string) => {
+      const pending = pendingMetaRef.current.get(zoneId);
+      if (pending?.timer) {
+        clearTimeout(pending.timer);
+      }
+      pendingMetaRef.current.delete(zoneId);
 
-  const handleSelectZone = useCallback((zoneId: string | null) => {
-    setSelectedZoneId(zoneId);
-    setAutoFocusZoneId(null);
-  }, []);
+      const activeUser = userRef.current;
+      if (activeUser) {
+        setSharedZones((prev) => prev.filter((z) => z.id !== zoneId));
+        void deleteZoneInFirestore(zoneId).catch(handleFirestoreFailure);
+      } else {
+        setLocalZones((prev) => prev.filter((z) => z.id !== zoneId));
+      }
+      setSelectedZoneId((curr) => (curr === zoneId ? null : curr));
+      setAutoFocusZoneId((curr) => (curr === zoneId ? null : curr));
+    },
+    [handleFirestoreFailure]
+  );
+
+  const handleSelectZone = useCallback(
+    (zoneId: string | null) => {
+      if (selectedZoneId && selectedZoneId !== zoneId) {
+        void flushPendingMetaEdit(selectedZoneId);
+      }
+      setSelectedZoneId(zoneId);
+      setAutoFocusZoneId(null);
+    },
+    [selectedZoneId, flushPendingMetaEdit]
+  );
 
   const handleFocusZone = useCallback((zoneId: string) => {
     setFocusRequest((prev) => ({
@@ -217,51 +527,64 @@ export default function App() {
     });
   }, [zones]);
 
-  const handleImportGeoJSON = useCallback(async (file: File) => {
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as unknown;
-      const { zones: imported, skipped } = parseGeoJSONToZones(parsed);
+  const handleImportGeoJSON = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as unknown;
+        const { zones: imported, skipped } = parseGeoJSONToZones(parsed);
 
-      if (imported.length === 0) {
+        if (imported.length === 0) {
+          setNotice({
+            type: 'error',
+            text: 'No valid Polygon or Point features found in the GeoJSON file.',
+          });
+          return;
+        }
+
+        const activeUser = userRef.current;
+        if (activeUser) {
+          const existingIds = new Set(sharedZones.map((z) => z.id));
+          await syncZonesBatchToFirestore(imported, existingIds, activeUser);
+        } else {
+          setLocalZones((prev) => {
+            const byId = new Map(prev.map((z) => [z.id, z]));
+            for (const item of imported) {
+              byId.set(item.id, item);
+            }
+            return Array.from(byId.values());
+          });
+        }
+
+        const firstId = imported[0].id;
+        setSelectedZoneId(firstId);
+        setFocusRequest((prev) => ({
+          zoneId: firstId,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+
+        setNotice({
+          type: 'success',
+          text: `Imported ${imported.length} ${imported.length === 1 ? 'feature' : 'features'}${
+            skipped > 0 ? ` (${skipped} unsupported skipped)` : ''
+          }.`,
+        });
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          handleFirestoreFailure(err);
+          return;
+        }
         setNotice({
           type: 'error',
-          text: 'No valid Polygon or Point features found in the GeoJSON file.',
+          text:
+            err instanceof Error
+              ? `Import failed: ${err.message}`
+              : 'Import failed: invalid GeoJSON file.',
         });
-        return;
       }
-
-      setZones((prev) => {
-        const byId = new Map(prev.map((z) => [z.id, z]));
-        for (const item of imported) {
-          byId.set(item.id, item);
-        }
-        return Array.from(byId.values());
-      });
-
-      const firstId = imported[0].id;
-      setSelectedZoneId(firstId);
-      setFocusRequest((prev) => ({
-        zoneId: firstId,
-        nonce: (prev?.nonce ?? 0) + 1,
-      }));
-
-      setNotice({
-        type: 'success',
-        text: `Imported ${imported.length} ${imported.length === 1 ? 'feature' : 'features'}${
-          skipped > 0 ? ` (${skipped} unsupported skipped)` : ''
-        }.`,
-      });
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        text:
-          err instanceof Error
-            ? `Import failed: ${err.message}`
-            : 'Import failed: invalid GeoJSON file.',
-      });
-    }
-  }, []);
+    },
+    [sharedZones, handleFirestoreFailure]
+  );
 
   const handleMapReady = useCallback((map: L.Map | null) => {
     mapInstanceRef.current = map;
@@ -324,7 +647,7 @@ export default function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
       {/* Compact Top Bar */}
       {!isPrintMode && (
-        <header className="no-print flex h-12 shrink-0 items-center justify-between gap-6 border-b border-slate-200 bg-white px-4">
+        <header className="no-print flex h-12 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -363,8 +686,38 @@ export default function App() {
               title="Recenter map on Fuvahmulah (-0.2988, 73.4240)"
             >
               <Compass className="h-3.5 w-3.5 text-teal-600" />
-              <span>Recenter Fuvahmulah</span>
+              <span className="hidden sm:inline">Recenter Fuvahmulah</span>
             </button>
+
+            {authReady && (
+              user ? (
+                <div className="flex items-center gap-1.5 border-l border-slate-200 pl-2">
+                  <span className="hidden md:inline max-w-[140px] truncate text-xs font-medium text-slate-700">
+                    {user.displayName || user.email || 'Signed in'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    disabled={authBusy}
+                    title="Sign out"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <LogOut className="h-3.5 w-3.5 text-slate-500" />
+                    <span>Sign out</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  disabled={authBusy}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>{authBusy ? 'Signing in...' : 'Sign in with Google'}</span>
+                </button>
+              )
+            )}
           </div>
         </header>
       )}
@@ -377,6 +730,13 @@ export default function App() {
             zones={zones}
             selectedZoneId={selectedZoneId}
             isExportingPdf={isExportingPdf}
+            authReady={authReady}
+            isSignedIn={Boolean(user)}
+            authBusy={authBusy}
+            unsyncedLocalCount={unsyncedLocalZones.length}
+            isSyncingLocal={isSyncingLocal}
+            onSignIn={handleSignIn}
+            onSyncLocalZones={handleSyncLocalZones}
             onUpdateLayerSettings={handleUpdateLayerSettings}
             onSelectZone={handleSelectZone}
             onFocusZone={handleFocusZone}

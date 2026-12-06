@@ -258,12 +258,13 @@ export function parseGeoJSONToZones(input: unknown): {
 
     const metrics = computeGeometryMetrics(geom);
     const now = new Date().toISOString();
-    const id =
+    const rawId =
       typeof props.id === 'string' && props.id.trim()
         ? props.id.trim()
         : typeof feat.id === 'string' && feat.id.trim()
           ? feat.id.trim()
-          : generateZoneId();
+          : '';
+    const id = sanitizeZoneId(rawId);
 
     const label =
       typeof props.label === 'string' && props.label.trim()
@@ -332,4 +333,12 @@ export function generateZoneId(): string {
     return crypto.randomUUID();
   }
   return `zone_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function sanitizeZoneId(rawId: string): string {
+  const cleaned = rawId.trim().replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 128);
+  if (cleaned && /^[a-zA-Z0-9_-]{1,128}$/.test(cleaned)) {
+    return cleaned;
+  }
+  return generateZoneId();
 }
