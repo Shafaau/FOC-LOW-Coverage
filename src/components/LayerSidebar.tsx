@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Download,
   Eye,
@@ -8,7 +8,6 @@ import {
   MapPin,
   Printer,
   Radio,
-  RotateCcw,
   Search,
   Square,
   Upload,
@@ -17,7 +16,6 @@ import {
   BaseMapOption,
   COVERAGE_LOG_OPTIONS,
   COVERAGE_OPTIONS,
-  DEFAULT_DRONE_TILE_URL,
   DroneLayerSettings,
   FEMTO_STATUS_OPTIONS,
   FUVAHMULAH_WARDS,
@@ -52,29 +50,12 @@ export function LayerSidebar({
   onExportPdf,
   onEnterPrintMode,
 }: LayerSidebarProps) {
-  const [urlDraft, setUrlDraft] = useState(layerSettings.url);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [coverageFilter, setCoverageFilter] = useState<string>('all');
   const [femtoStatusFilter, setFemtoStatusFilter] = useState<string>('all');
   const [coverageLogFilter, setCoverageLogFilter] = useState<string>('all');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    setUrlDraft(layerSettings.url);
-  }, [layerSettings.url]);
-
-  const applyUrl = () => {
-    const trimmed = urlDraft.trim();
-    if (trimmed) {
-      onUpdateLayerSettings({ url: trimmed });
-    }
-  };
-
-  const resetUrl = () => {
-    setUrlDraft(DEFAULT_DRONE_TILE_URL);
-    onUpdateLayerSettings({ url: DEFAULT_DRONE_TILE_URL });
-  };
 
   const uniqueCategories = Array.from(
     new Set([
@@ -155,51 +136,7 @@ export function LayerSidebar({
           </button>
         </div>
 
-        {/* Custom Drone Tile URL */}
         <div className="space-y-2.5">
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label
-                htmlFor="drone-tile-url"
-                className="text-xs font-medium text-slate-700"
-              >
-                Drone Tile URL
-              </label>
-              <button
-                type="button"
-                onClick={resetUrl}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-teal-700 transition-colors"
-                title="Reset to default Fuvahmulah drone tile URL"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>Default</span>
-              </button>
-            </div>
-            <div className="flex gap-1.5">
-              <input
-                id="drone-tile-url"
-                type="text"
-                value={urlDraft}
-                onChange={(e) => setUrlDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') applyUrl();
-                }}
-                onBlur={applyUrl}
-                placeholder="https://tiles.fuvahmulahmap.com/tiles/{zoom}/{x}/{y}.webp"
-                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 font-mono-tabular focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-600"
-              />
-              <button
-                type="button"
-                onClick={applyUrl}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-              >
-                Apply
-              </button>
-            </div>
-            <p className="mt-1 text-[11px] text-slate-500 font-mono-tabular">
-              Max Zoom {layerSettings.maxZoom} · WebP XYZ / TMS
-            </p>
-          </div>
 
           {/* TMS Checkbox & Opacity Slider */}
           <div className="flex items-center justify-between pt-0.5">
