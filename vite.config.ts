@@ -28,6 +28,9 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      cssMinify: 'esbuild' as const,
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
